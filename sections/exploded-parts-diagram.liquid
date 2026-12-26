@@ -1,11 +1,6 @@
 {%- comment -%}
   Interactive Exploded Parts Diagram Section
   Works with Shopify Metaobject: `parts_assembly`
-  Fields required:
-  - assembly_name (Single line text)
-  - diagram_image (File - Image)
-  - linked_parts (List of Products)
-  - hotspots_data (JSON)
 {%- endcomment -%}
 
 {%- assign assembly = metaobject -%}
@@ -175,11 +170,27 @@
     border-radius: 6px;
     border: 1px solid #d1d5db;
     background: #fff;
+    color: #374151;
     font-size: 16px;
+    font-weight: 700;
     cursor: pointer;
     flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    transition: all 0.2s ease;
   }
-  .epd-quick-add:hover { background: {{ section.settings.accent_color }}; color: #fff; border-color: {{ section.settings.accent_color }}; }
+  .epd-quick-add:hover:not(.in-cart):not(:disabled) {
+    background: {{ section.settings.accent_color }};
+    color: #fff;
+    border-color: {{ section.settings.accent_color }};
+  }
+  .epd-quick-add.in-cart {
+    background: #16a34a;
+    color: #fff;
+    border-color: #16a34a;
+    font-size: 14px;
+  }
   .epd-quick-add:disabled { opacity: 0.4; cursor: not-allowed; }
 
   .epd-sn-badge {
@@ -223,6 +234,10 @@
     font-weight: 600;
     cursor: pointer;
     margin-bottom: 18px;
+    transition: background 0.2s ease;
+  }
+  .epd-atc-btn.in-cart {
+    background: #16a34a;
   }
   .epd-atc-btn:disabled { background: #9ca3af; cursor: not-allowed; }
 
@@ -282,7 +297,6 @@
           {%- else -%}
             <div style="padding: 80px 20px; text-align: center; color: #6b7280;">Diagram image attach karein</div>
           {%- endif -%}
-          <!-- Pins JS se inject honge -->
         </div>
       </div>
     </div>
@@ -325,7 +339,7 @@
   <div class="epd-tooltip-price"></div>
 </div>
 
-<!-- Linked Products Data (Zero-Reload JSON) -->
+<!-- Linked Products Data (Clean Price with strip_html) -->
 <script type="application/json" id="epd-products-data-{{ section.id }}">
   {
     {%- for prod in linked_products -%}
@@ -335,7 +349,7 @@
         "variantId": {{ v.id | json }},
         "title": {{ prod.title | json }},
         "sku": {{ v.sku | default: 'N/A' | json }},
-        "price": {{ v.price | money | json }},
+        "price": {{ v.price | money | strip_html | strip | json }},
         "available": {{ v.available | json }},
         "vendor": {{ prod.vendor | default: 'OEM' | json }},
         "type": {{ prod.type | default: 'Spare Part' | json }},
@@ -361,6 +375,7 @@
   let scale = 1, panX = 0, panY = 0;
   let isDragging = false, startX = 0, startY = 0;
   let activeIndex = 0;
+  let cartVariantIds = new Set();
 
   function applyTransform() {
     canvas.style.transform = `translate(${panX}px, ${panY}px) scale(${scale})`;
@@ -382,25 +397,77 @@
     applyTransform();
   }
 
+  // Sync all + / ✓ icons and main button with live Shopify cart
+  function syncCartUI() {
+    listEl.querySelectorAll('.epd-quick-add').forEach(btn => {
+      const vid = Number(btn.dataset.variantId);
+      if (vid && cartVariantIds.has(vid)) {
+        btn.classList.add('in-cart');
+        btn.textContent = '✓';
+        btn.title = 'In your cart';
+      } else {
+        btn.classList.remove('in-cart');
+        btn.textContent = '+';
+        btn.title = 'Add to cart';
+      }
+    });
+
+    // Update right panel button for currently selected part
+    const currentItem = hotspots[activeIndex];
+    if (currentItem) {
+      const prod = productsMap[currentItem.handle];
+      const atcBtn = detailEl.querySelector('[data-action="main-atc"]');
+      if (prod && prod.available) {
+        if (cartVariantIds.has(Number(prod.variantId))) {
+          atcBtn.classList.add('in-cart');
+          atcBtn.textContent = '✓ In your cart';
+        } else {
+          atcBtn.classList.remove('in-cart');
+          atcBtn.textContent = `Add to Cart — ${prod.price}`;
+        }
+      }
+    }
+  }
+
+  function fetchCartState() {
+    fetch('/cart.js')
+      .then(res => res.json())
+      .then(cart => {
+        cartVariantIds = new Set((cart.items || []).map(item => Number(item.variant_id)));
+        syncCartUI();
+      })
+      .catch(() => {});
+  }
+
   function addToCart(variantId, btnEl) {
     if (!variantId) return;
-    const origText = btnEl.textContent;
-    btnEl.textContent = "...";
+    const vid = Number(variantId);
+
+    // Agar pehle se cart mein hai to dobara add na karein (sirf sync rakhein)
+    if (cartVariantIds.has(vid)) return;
+
     btnEl.disabled = true;
+    const prevText = btnEl.textContent;
+    btnEl.textContent = '...';
 
     fetch('/cart/add.js', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ items: [{ id: variantId, quantity: 1 }] })
+      body: JSON.stringify({ items: [{ id: vid, quantity: 1 }] })
     })
-    .then(res => res.json())
+    .then(res => {
+      if (!res.ok) throw new Error('Add failed');
+      return res.json();
+    })
     .then(() => {
-      btnEl.textContent = "✓";
-      setTimeout(() => { btnEl.textContent = origText; btnEl.disabled = false; }, 1200);
+      cartVariantIds.add(vid);
+      btnEl.disabled = false;
+      syncCartUI();
+      // Theme ke header cart count ko update karne ke liye standard event
       document.dispatchEvent(new CustomEvent('cart:refresh'));
     })
     .catch(() => {
-      btnEl.textContent = origText;
+      btnEl.textContent = prevText;
       btnEl.disabled = false;
     });
   }
@@ -411,7 +478,6 @@
     activeIndex = index;
     const prod = productsMap[item.handle];
 
-    // Highlight pins & list rows
     canvas.querySelectorAll('.epd-pin').forEach((p, i) => p.classList.toggle('is-active', i === index));
     listEl.querySelectorAll('.epd-part-row').forEach((r, i) => {
       const active = i === index;
@@ -421,7 +487,6 @@
 
     if (shouldPan) focusOnPin(item.x, item.y);
 
-    // Update Right Panel
     if (prod) {
       detailEl.querySelector('[data-el="title"]').textContent = prod.title;
       detailEl.querySelector('[data-el="sku"]').textContent = prod.sku;
@@ -437,16 +502,19 @@
 
       const atcBtn = detailEl.querySelector('[data-action="main-atc"]');
       atcBtn.disabled = !prod.available;
-      atcBtn.textContent = prod.available ? `Add to Cart — ${prod.price}` : 'Out of Stock / On Request';
+      if (!prod.available) {
+        atcBtn.classList.remove('in-cart');
+        atcBtn.textContent = 'Out of Stock / On Request';
+      }
       atcBtn.onclick = () => addToCart(prod.variantId, atcBtn);
+      syncCartUI();
     }
   }
 
   // Render Pins & Middle List
   hotspots.forEach((item, idx) => {
-    const prod = productsMap[item.handle] || { title: `Part #${item.sn}`, sku: '-', price: '-', available: false };
+    const prod = productsMap[item.handle] || { title: `Part #${item.sn}`, sku: '-', price: '-', available: false, variantId: '' };
 
-    // 1. Pin
     const pin = document.createElement('button');
     pin.type = 'button';
     pin.className = 'epd-pin';
@@ -458,7 +526,7 @@
       e.stopPropagation();
       selectPart(idx, false);
     });
-    pin.addEventListener('mouseenter', (e) => {
+    pin.addEventListener('mouseenter', () => {
       tooltip.querySelector('.epd-tooltip-title').textContent = prod.title;
       tooltip.querySelector('.epd-tooltip-price').textContent = prod.available ? prod.price : 'On request';
       tooltip.style.display = 'block';
@@ -470,12 +538,11 @@
     pin.addEventListener('mouseleave', () => { tooltip.style.display = 'none'; });
     canvas.appendChild(pin);
 
-    // 2. Middle List Row
     const row = document.createElement('div');
     row.className = 'epd-part-row';
     row.innerHTML = `
       <div class="epd-row-left">
-        <button type="button" class="epd-quick-add" ${!prod.available ? 'disabled' : ''}>+</button>
+        <button type="button" class="epd-quick-add" data-variant-id="${prod.variantId || ''}" ${!prod.available ? 'disabled' : ''}>+</button>
         <span class="epd-sn-badge">sn ${item.sn}</span>
         <div>
           <div class="epd-row-title">${prod.title}</div>
@@ -487,11 +554,15 @@
       </div>
     `;
 
+    // Row click -> focus change
     row.addEventListener('click', () => selectPart(idx, true));
+
+    // + button click -> sirf cart mein add hoga, focus change NAHI hoga
     row.querySelector('.epd-quick-add').addEventListener('click', (e) => {
       e.stopPropagation();
       addToCart(prod.variantId, e.currentTarget);
     });
+
     listEl.appendChild(row);
   });
 
@@ -537,6 +608,7 @@
   };
 
   if (hotspots.length > 0) selectPart(0, false);
+  fetchCartState();
 })();
 </script>
 
