@@ -1,6 +1,11 @@
 {%- comment -%}
   Interactive Exploded Parts Diagram Section
   Works with Shopify Metaobject: `parts_assembly`
+  Fields required:
+  - assembly_name (Single line text)
+  - diagram_image (File - Image)
+  - linked_parts (List of Products)
+  - hotspots_data (JSON)
 {%- endcomment -%}
 
 {%- assign assembly = metaobject -%}
@@ -339,7 +344,7 @@
   <div class="epd-tooltip-price"></div>
 </div>
 
-<!-- Linked Products Data (Clean Price with strip_html) -->
+<!-- Linked Products Data -->
 <script type="application/json" id="epd-products-data-{{ section.id }}">
   {
     {%- for prod in linked_products -%}
@@ -363,6 +368,7 @@
 <script>
 (function() {
   const secId = "{{ section.id }}";
+  const rootUrl = (window.Shopify && window.Shopify.routes && window.Shopify.routes.root) ? window.Shopify.routes.root : '/';
   const productsMap = JSON.parse(document.getElementById(`epd-products-data-${secId}`).textContent || "{}");
   const hotspots = {{ hotspots_json | default: '[]' }};
 
@@ -397,7 +403,45 @@
     applyTransform();
   }
 
-  // Sync all + / ✓ icons and main button with live Shopify cart
+  function openThemeCart() {
+    const cartTrigger = document.querySelector('#cart-icon-bubble, a[href="/cart"], .header__icon--cart, [data-cart-drawer-trigger]');
+    if (cartTrigger) {
+      cartTrigger.click();
+    } else {
+      window.location.href = `${rootUrl}cart`;
+    }
+  }
+
+  function updateHeaderCartCount(itemCount) {
+    fetch(`${rootUrl}?sections=cart-icon-bubble,header`)
+      .then(res => res.json())
+      .then(data => {
+        if (data['cart-icon-bubble']) {
+          const temp = document.createElement('div');
+          temp.innerHTML = data['cart-icon-bubble'];
+          const newBubble = temp.querySelector('#cart-icon-bubble') || temp.firstElementChild;
+          const oldBubble = document.querySelector('#cart-icon-bubble');
+          if (newBubble && oldBubble) {
+            oldBubble.innerHTML = newBubble.innerHTML;
+            return;
+          }
+        }
+        const selectors = [
+          '.cart-count-bubble span[aria-hidden="true"]',
+          '.cart-count-bubble',
+          '[data-cart-count]',
+          '.header__cart-count',
+          '.cart-count'
+        ];
+        selectors.forEach(sel => {
+          document.querySelectorAll(sel).forEach(el => {
+            if (el.children.length === 0) el.textContent = itemCount;
+          });
+        });
+      })
+      .catch(() => {});
+  }
+
   function syncCartUI() {
     listEl.querySelectorAll('.epd-quick-add').forEach(btn => {
       const vid = Number(btn.dataset.variantId);
@@ -412,7 +456,6 @@
       }
     });
 
-    // Update right panel button for currently selected part
     const currentItem = hotspots[activeIndex];
     if (currentItem) {
       const prod = productsMap[currentItem.handle];
@@ -420,50 +463,59 @@
       if (prod && prod.available) {
         if (cartVariantIds.has(Number(prod.variantId))) {
           atcBtn.classList.add('in-cart');
-          atcBtn.textContent = '✓ In your cart';
+          atcBtn.textContent = '✓ In your cart — View Cart';
+          atcBtn.onclick = () => openThemeCart();
         } else {
           atcBtn.classList.remove('in-cart');
           atcBtn.textContent = `Add to Cart — ${prod.price}`;
+          atcBtn.onclick = () => addToCart(prod.variantId, atcBtn);
         }
       }
     }
   }
 
   function fetchCartState() {
-    fetch('/cart.js')
+    fetch(`${rootUrl}cart.js`)
       .then(res => res.json())
       .then(cart => {
         cartVariantIds = new Set((cart.items || []).map(item => Number(item.variant_id)));
         syncCartUI();
       })
-      .catch(() => {});
+      .catch(err => console.error('Cart fetch error:', err));
   }
 
   function addToCart(variantId, btnEl) {
     if (!variantId) return;
     const vid = Number(variantId);
-
-    // Agar pehle se cart mein hai to dobara add na karein (sirf sync rakhein)
     if (cartVariantIds.has(vid)) return;
 
     btnEl.disabled = true;
     const prevText = btnEl.textContent;
     btnEl.textContent = '...';
 
-    fetch('/cart/add.js', {
+    fetch(`${rootUrl}cart/add.js`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        'Accept': 'application/json'
+      },
       body: JSON.stringify({ items: [{ id: vid, quantity: 1 }] })
     })
-    .then(res => {
-      if (!res.ok) throw new Error('Add failed');
-      return res.json();
+    .then(async res => {
+      const data = await res.json();
+      if (!res.ok) {
+        console.error('Shopify Cart Add Error:', data);
+        alert(data.description || 'Cart mein add nahi ho paya');
+        throw new Error(data.description || 'Add failed');
+      }
+      return data;
     })
-    .then(() => {
-      cartVariantIds.add(vid);
+    .then(() => fetch(`${rootUrl}cart.js`).then(r => r.json()))
+    .then(cart => {
+      cartVariantIds = new Set((cart.items || []).map(item => Number(item.variant_id)));
       btnEl.disabled = false;
       syncCartUI();
-      // Theme ke header cart count ko update karne ke liye standard event
+      updateHeaderCartCount(cart.item_count);
       document.dispatchEvent(new CustomEvent('cart:refresh'));
     })
     .catch(() => {
@@ -506,7 +558,6 @@
         atcBtn.classList.remove('in-cart');
         atcBtn.textContent = 'Out of Stock / On Request';
       }
-      atcBtn.onclick = () => addToCart(prod.variantId, atcBtn);
       syncCartUI();
     }
   }
@@ -554,10 +605,7 @@
       </div>
     `;
 
-    // Row click -> focus change
     row.addEventListener('click', () => selectPart(idx, true));
-
-    // + button click -> sirf cart mein add hoga, focus change NAHI hoga
     row.querySelector('.epd-quick-add').addEventListener('click', (e) => {
       e.stopPropagation();
       addToCart(prod.variantId, e.currentTarget);
