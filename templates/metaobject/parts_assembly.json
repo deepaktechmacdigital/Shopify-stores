@@ -8,6 +8,19 @@
  * ------------------------------------------------------------
  */
 {
-  "sections": {},
-  "order": []
+  "sections": {
+    "exploded_parts_diagram_WUtRDn": {
+      "type": "exploded-parts-diagram",
+      "name": "Exploded Parts Diagram",
+      "settings": {
+        "bg_color": "#f9fafb",
+        "accent_color": "#dc2626",
+        "padding_top": 28,
+        "padding_bottom": 40
+      }
+    }
+  },
+  "order": [
+    "exploded_parts_diagram_WUtRDn"
+  ]
 }
