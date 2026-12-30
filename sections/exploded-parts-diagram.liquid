@@ -655,7 +655,9 @@
     navigator.clipboard.writeText(sku);
   };
 
-  if (hotspots.length > 0) selectPart(0, false);
+  const currentHandle = {{ product.handle | default: '' | json }};
+const initialIndex = hotspots.findIndex(h => h.handle === currentHandle);
+if (hotspots.length > 0) selectPart(initialIndex >= 0 ? initialIndex : 0, false);
   fetchCartState();
 })();
 </script>
