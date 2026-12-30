@@ -8,7 +8,7 @@
   - hotspots_data (JSON)
 {%- endcomment -%}
 
-{%- assign assembly = metaobject -%}
+{%- assign assembly = product.metafields.custom.parts_assembly.value | default: metaobject -%}
 {%- assign diagram_img = assembly.diagram_image.value -%}
 {%- assign linked_products = assembly.linked_parts.value -%}
 {%- assign hotspots_json = assembly.hotspots_data.value | json -%}
